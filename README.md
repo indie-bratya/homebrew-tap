@@ -1,6 +1,6 @@
 # Redivo Homebrew Tap
 
-Install **Redivo Code** on macOS (Apple Silicon & Intel):
+Install **Redivo Code** on macOS 13 Ventura or later (Apple Silicon only):
 
 ```bash
 brew install --cask indie-bratya/tap/redivo-code
