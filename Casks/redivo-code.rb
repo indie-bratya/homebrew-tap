@@ -1,6 +1,6 @@
 cask "redivo-code" do
-  version "0.1.12-redivo.7"
-  sha256 "bf7f573ef6235c44d225dc7f9b6c536ee16e8f1c7fd23b3e53d690ff4600c575"
+  version "0.1.12-redivo.11"
+  sha256 "06d99da4b1dda25465089d49a3bceacc81f2a60f447085e24b7ddb83c5142a63"
 
   url "https://ai.redivo.ru/releases/files/Redivo-Code-#{version}-mac-arm64.dmg"
   name "Redivo Code"
