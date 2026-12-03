@@ -1,0 +1,93 @@
+name: Sync Redivo Code Cask
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-redivo-code-cask
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout tap
+        uses: actions/checkout@v4
+
+      - name: Check manifest and update Casks/redivo-code.rb
+        id: sync
+        shell: python3 {0}
+        run: |
+          import json
+          import os
+          import re
+          import urllib.request
+          from pathlib import Path
+
+          MANIFEST_URL = "https://ai.redivo.ru/releases/manifest.json"
+          CASK_PATH = Path("Casks/redivo-code.rb")
+
+          with urllib.request.urlopen(MANIFEST_URL, timeout=20) as resp:
+              manifest = json.loads(resp.read().decode("utf-8"))
+
+          targets = manifest.get("targets") or {}
+          target = targets.get("macos-arm64") or targets.get("macos")
+          if not isinstance(target, dict):
+              raise SystemExit("manifest.json missing targets.macos-arm64")
+
+          version = str(target.get("version") or manifest.get("version") or "").strip()
+          sha256 = str(target.get("sha256") or "").strip().lower()
+          url = str(target.get("url") or "").strip()
+          expected_url = f"https://ai.redivo.ru/releases/files/Redivo-Code-{version}-mac-arm64.dmg"
+
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?", version):
+              raise SystemExit(f"Invalid version: {version!r}")
+          if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+              raise SystemExit(f"Invalid sha256: {sha256!r}")
+          if url != expected_url:
+              raise SystemExit(f"Unexpected DMG URL: {url!r} != {expected_url!r}")
+
+          head_req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "redivo-homebrew-tap-sync"})
+          with urllib.request.urlopen(head_req, timeout=20) as head_resp:
+              if head_resp.status != 200:
+                  raise SystemExit(f"DMG HEAD returned {head_resp.status}")
+              size_bytes = target.get("sizeBytes")
+              content_len = head_resp.headers.get("Content-Length")
+              if size_bytes and content_len and int(content_len) != int(size_bytes):
+                  raise SystemExit(f"DMG Content-Length mismatch: {content_len} != {size_bytes}")
+
+          content = CASK_PATH.read_text(encoding="utf-8")
+          updated, v_count = re.subn(r'^(\s*version\s+)"[^"]+"', rf'\1"{version}"', content, count=1, flags=re.MULTILINE)
+          updated, s_count = re.subn(r'^(\s*sha256\s+)"[^"]+"', rf'\1"{sha256}"', updated, count=1, flags=re.MULTILINE)
+          if v_count != 1 or s_count != 1:
+              raise SystemExit(f"Failed to patch cask (v_count={v_count}, s_count={s_count})")
+
+          out = Path(os.environ["GITHUB_OUTPUT"])
+          if updated == content:
+              print(f"Cask already up to date at {version} ({sha256[:12]})")
+              with out.open("a", encoding="utf-8") as fh:
+                  fh.write("changed=false\n")
+                  fh.write(f"version={version}\n")
+          else:
+              CASK_PATH.write_text(updated, encoding="utf-8")
+              print(f"Updated Casks/redivo-code.rb to {version} ({sha256[:12]})")
+              with out.open("a", encoding="utf-8") as fh:
+                  fh.write("changed=true\n")
+                  fh.write(f"version={version}\n")
+
+      - name: Commit and push updated cask
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          VERSION: ${{ steps.sync.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/redivo-code.rb
+          git commit -m "chore(cask): bump redivo-code to ${VERSION}"
+          git push origin HEAD:main
